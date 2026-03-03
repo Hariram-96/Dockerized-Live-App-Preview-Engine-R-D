@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Preview</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+    <!-- Preview SDK for real-time control -->
+    <script>
+      (function() {
+        class PreviewSDK {
+          constructor() {
+            this.commands = [];
+            this.theme = {};
+            this.poll();
+          }
+
+          poll() {
+            setInterval(async () => {
+              try {
+                const res = await fetch('/___sync/commands');
+                if (res.ok) {
+                  const cmds = await res.json();
+                  cmds.forEach(cmd => this.exec(cmd));
+                }
+              } catch(e) {}
+            }, 1000);
+          }
+
+          exec(cmd) {
+            const { type, payload } = cmd;
+            switch(type) {
+              case 'setColor':
+                document.querySelectorAll(payload.selector).forEach(el => {
+                  el.style[payload.property] = payload.value;
+                });
+                break;
+              case 'setCSSVariable':
+                document.documentElement.style.setProperty(payload.name, payload.value);
+                break;
+              case 'setTheme':
+                Object.entries(payload.theme).forEach(([k, v]) => {
+                  const name = k.startsWith('--') ? k : `--${k}`;
+                  document.documentElement.style.setProperty(name, v);
+                });
+                this.theme = {...this.theme, ...payload.theme};
+                break;
+              case 'injectCSS':
+                const style = document.createElement('style');
+                style.textContent = payload.css;
+                document.head.appendChild(style);
+                break;
+              case 'reload':
+                window.location.reload();
+                break;
+            }
+          }
+        }
+
+        window.__previewSDK = new PreviewSDK();
+      })();
+    </script>
+  </body>
+</html>

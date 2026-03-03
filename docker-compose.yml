@@ -1,0 +1,79 @@
+# ═══════════════════════════════════════════════════════════
+# R&D: Micro-Container Live Preview Engine
+# 
+# Only ports 80 & 443 — Traefik routes everything.
+#
+# Routes:
+#   yourdomain.com/api/*           → FastAPI Orchestrator
+#   preview-{id}.yourdomain.com    → Preview Container (Vite)
+#
+# Usage:
+#   docker compose up -d --build
+#
+# Environment:
+#   Create a .env file or export these:
+#     DOMAIN=yourdomain.com   (default: localhost)
+# ═══════════════════════════════════════════════════════════
+
+services:
+
+  # ── Traefik: Reverse Proxy (the only thing on port 80/443) ──
+  traefik:
+    image: traefik:v3.6
+    container_name: traefik
+    restart: unless-stopped
+    command:
+      - "--providers.docker=true"
+      - "--providers.docker.exposedbydefault=false"
+      - "--providers.docker.network=preview-net"
+      - "--entrypoints.web.address=:80"
+      - "--entrypoints.websecure.address=:443"
+      # ── Uncomment for free HTTPS via Let's Encrypt ──
+      # - "--certificatesresolvers.letsencrypt.acme.httpchallenge=true"
+      # - "--certificatesresolvers.letsencrypt.acme.httpchallenge.entrypoint=web"
+      # - "--certificatesresolvers.letsencrypt.acme.email=you@example.com"
+      # - "--certificatesresolvers.letsencrypt.acme.storage=/letsencrypt/acme.json"
+      - "--log.level=INFO"
+      - "--accesslog=true"
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      # - ./letsencrypt:/letsencrypt  # Uncomment for HTTPS
+    networks:
+      - preview-net
+
+  # ── FastAPI Orchestrator: Manages preview containers ──
+  orchestrator:
+    build: ./orchestrator
+    container_name: orchestrator
+    restart: unless-stopped
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      - DOMAIN=${DOMAIN:-localhost}
+      - MAX_CONTAINERS=${MAX_CONTAINERS:-3}
+      - IDLE_TIMEOUT_MINUTES=${IDLE_TIMEOUT_MINUTES:-15}
+      - CONTAINER_MEMORY_MB=${CONTAINER_MEMORY_MB:-200}
+      - CONTAINER_CPUS=${CONTAINER_CPUS:-0.5}
+      - IMAGE_NAME=preview-sandbox:latest
+      - NETWORK_NAME=preview-net
+    networks:
+      - preview-net
+    labels:
+      - "traefik.enable=true"
+      # Route: yourdomain.com/api/* → orchestrator:8000
+      - "traefik.http.routers.orchestrator.rule=Host(`${DOMAIN:-localhost}`) && PathPrefix(`/api`)"
+      - "traefik.http.routers.orchestrator.entrypoints=web"
+      - "traefik.http.routers.orchestrator.priority=10"
+      - "traefik.http.services.orchestrator.loadbalancer.server.port=8000"
+      # Health check route
+      - "traefik.http.routers.orchestrator-health.rule=Host(`${DOMAIN:-localhost}`) && Path(`/health`)"
+      - "traefik.http.routers.orchestrator-health.entrypoints=web"
+      - "traefik.http.routers.orchestrator-health.service=orchestrator"
+
+networks:
+  preview-net:
+    name: preview-net
+    driver: bridge
